@@ -54,25 +54,41 @@ lawcorpus_status verbose=true
 
 ---
 
-## 安装（DeepSeek Harness desktop profile）
+## 安装与更新（DeepSeek Harness 0.3.x）
 
-1. 把本目录放进 profile 的 `node_modules/dsh-lawcorpus`。
-2. 在 profile 的 `cordis.patch.yml` 里插一条：
+本包是一个 DSH 本地 bundle，`package.json` 的 `engines.dsh` 要求 `^0.3.0-rc.3`。运行时由 DSH 自带，不需要在插件目录里 `npm install`。
 
-```yaml
-- insert:
-    - id: lawcorpus
-      name: dsh-lawcorpus
-      config:
-        dataDir: ""
+- **安装**：在 DeepSeek Harness 里让代理调用 `plugin_manager` 工具，`action: "install_bundle"`，`target` 填本目录的绝对路径（目录本身就是包入口，`package.json` 已声明 `dsh.bundle.patch`）。也可以继续用现有的 `link:` 方式装进 profile；不要手工改 profile 的 `package.json` 或 `cordis.patch.yml`，这些由 Harness 写入。
+- **更新**：替换/修改本目录文件后，调用 `plugin_manager`，`action: "set_bundle"`、`target: "dsh-lawcorpus"`、`enabled: true`，让 Harness 重新组合该 bundle（即使当前已是启用状态也会重载；`application: "applied"` 即已生效，无需重启）。`set_plugin` 只能寻址带独立 patchId 的插件行，对 bundle 内部的 `include:lawcorpus` 会返回 `unaddressable`，不适用于本包。
+- **排查**：`plugin_manager` 的 `list_plugins` 里看 `dsh-lawcorpus` 一行的 `installed` / `enabled` / `error`。如果 `error.code` 是 `incompatible-version`，说明当前运行的 DSH 版本不满足 `engines.dsh`。
+
+插件配置由本包的 `cordis.patch.yml` 提供（`dataDir`、`topK`、`maxCards`、`journals` 与五个 `enable*` 开关）。`dataDir` 留空即直接读插件自带的 `data/*.jsonl`（只读）。也可以改成自定义目录，放入同格式 JSONL 后本插件照常检索。
+
+### 与 DSH 0.3.0-rc.3 的兼容点
+
+- `engines.dsh: "^0.3.0-rc.3"`：0.3 系列在 manifest 带 `engines.dsh` 时只看这一项；旧版的 `@deepseek-ai/dsh-tools` peer 范围会导致 `incompatible-version` 而无法加载。
+- `peerDependencies` 仍保留 `@deepseek-ai/dsh-tools: "^0.3.0-rc.3"`：目录是 profile 外的 `link:` 时，宿主靠这条声明把 `@deepseek-ai/dsh-tools` 解析到运行时自带的包，不能删。
+- 工具定义走 `defineTool`，输出 schema 的每个 object 节点显式声明 `additionalProperties`；工具注册、`exec.agent` / `exec.signal`、`ctx.workingDirectory.ensure(agent, signal)` 均与 0.3.0-rc.3 一致，`lib/` 逻辑无需改动。
+
+## 测试
+
+在插件目录下运行（用 DSH 运行时自带的 Node，例如 `harness-home/dsh-runtimes/dsh-primary-runtime/dependencies/node/bin/node.exe`，或 Electron-as-node）：
+
+```powershell
+# 1) 离线回归：用 test/stub.mjs 假装 defineTool，不依赖 DSH 安装
+node test/run.mjs
+node test/auto.mjs
+node test/edge.mjs
+
+# 2) 真实宿主契约测试：加载当前安装 DSH 的 @deepseek-ai/dsh-tools（0.3.0-rc.3），
+#    用真实 defineTool 编译五个工具，校验参数/输出 schema、render、真实参数校验与导出落盘
+$env:ELECTRON_RUN_AS_NODE = '1'
+& '<DSH安装目录>\DeepSeek Harness.exe' '<本目录>\test\real-host.mjs'
 ```
 
-3. 在 profile `package.json` 的 `dsh.profile.bundles` 数组里加上 `"dsh-lawcorpus"`。
-4. 重启 DeepSeek Harness。
+`real-host.mjs` 会自动在 `$env:DSH_INSTALL_DIR` 同级的 `dsh-tools/lib/index.js`、或 `$env:DSH_NODE_EXECUTABLE` 旁的 `app.asar` 里找真实 dsh-tools；普通 Node 读不到 `app.asar` 时会打印提示并跳过（退出码 0）。也可以显式设置 `DSH_LAWCORPUS_REAL_TOOLS` 为 `dsh-tools/lib/index.js` 的路径。
 
-`dataDir` 留空即直接读插件自带的 `data/*.jsonl`（只读）。也可以改成自定义目录，放入同格式 JSONL 后本插件照常检索。
-
-### JSONL 字段
+## JSONL 字段
 
 每行一条记录（`data/articles_<刊>_<年>.jsonl`）：
 
@@ -84,15 +100,15 @@ lawcorpus_status verbose=true
 
 ## 实现说明
 
-- 纯 ESM、**零依赖**（无 sqlite / 原生模块），Node `^22.19.0 || >=24.0.0`。
+- 纯 ESM、**零依赖**（无 sqlite / 原生模块），Node `^24.22.3 || >=26.13.1`（与 DSH 0.3.0-rc.3 对齐）；宿主工具 API 来自 `@deepseek-ai/dsh-tools ^0.3.0-rc.3`。
 - 检索 = 内存 BM25（字段权重：标题 3 / 关键词 4 / 摘要 1，汉字 bigram + 拉丁整词分词）。
 - 语料在启动时载入内存并按文件 `mtime+size` 缓存；千篇以内量级瞬间完成。
 
 ## 自动触发（law-paper-writing skill）
 
-本插件附带了全局 Skill `skill/law-paper-writing/SKILL.md`。插件加载时（apply 阶段）会**自动把它装进** harness-home 的 `skills/law-paper-writing/SKILL.md`（`DSH_HOME` 环境变量指向 harness-home），装完插件重启后即可自动触发，**无需手动拷贝**：检测到你在做**法学论文相关事项**（写摘要/标题/关键词/目录、选题、润色、审稿自查、投稿对标、搭论证框架）时会**自动调用** `lawcorpus_*` 工具，无需手动点名。详见该 SKILL.md 的触发规则与场景映射表。
+本插件附带了全局 Skill `skill/law-paper-writing/SKILL.md`。插件加载时（apply 阶段）会**自动把它装进** harness-home 的 `skills/law-paper-writing/SKILL.md`（`DSH_HOME` 环境变量指向 harness-home），插件加载后新开会话即可自动触发，**无需手动拷贝**：检测到你在做**法学论文相关事项**（写摘要/标题/关键词/目录、选题、润色、审稿自查、投稿对标、搭论证框架）时会**自动调用** `lawcorpus_*` 工具，无需手动点名。详见该 SKILL.md 的触发规则与场景映射表。
 
-自动安装只做「缺失时补齐」：目标文件已存在则不覆盖（保留你改过的版本）；`DSH_HOME` 未设置或插件包内缺源文件时仅告警跳过，不影响插件加载。若首次重启后 skill 尚未出现在技能列表，再重启一次即可。
+自动安装只做「缺失时补齐」：目标文件已存在则不覆盖（保留你改过的版本）；`DSH_HOME` 未设置或插件包内缺源文件时仅告警跳过，不影响插件加载。若 skill 尚未出现在技能列表，新开一个会话即可。
 
 > 提示：具体篇数、覆盖、完整率以 `lawcorpus_status` 的输出为准；SKILL.md 里不写死数字。
 
@@ -107,6 +123,7 @@ lawcorpus_status verbose=true
 
 ## 变更记录
 
+- v0.3.0：适配 DeepSeek Harness 0.3.0-rc.3——`package.json` 新增 `engines.dsh: "^0.3.0-rc.3"`（修复启动时 `incompatible-version` 导致插件不加载），同步 `@deepseek-ai/dsh-tools` 对等依赖到 `^0.3.0-rc.3`、Node 引擎到 `^24.22.3 || >=26.13.1`；新增 `test/real-host.mjs` 真实宿主契约测试（真实 `defineTool` 编译、参数校验、输出 schema 校验、render、导出落盘）；README 安装/更新说明改为 `plugin_manager` 流程。工具逻辑与语料数据未变。
 - v0.2.2：修复 `lawcorpus_status` 按刊过滤时把已覆盖刊误报为「还没覆盖」；单字主题词查询给出明确提示；导出默认文件名改用本地时间（原为 UTC）；相对 `dataDir` 改为以插件目录为基准；`inject` 声明补全 `workingDirectory`；修正打包中 `tools/任务书.md` 文件名乱码。
 - v0.2.1：`lawcorpus_frame` 体裁筛选假阴性修复、`lawcorpus_match` 评分改为词元覆盖率、导出路径安全加固、skill 安装防并发竞态、`lawcorpus_status` 增加 verbose 逐年矩阵。
 - v0.2.0：首版。

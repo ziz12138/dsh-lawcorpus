@@ -1,8 +1,9 @@
 # dsh-lawcorpus — 法学论文框架语料库（本地离线，零依赖）。
 #
-# 安装：把本包放进 profile 的 node_modules，在 profile 的 cordis.patch.yml 里
-# 插一条同样的 id/name，并在 profile package.json 的 dsh.profile.bundles 里加上
-# "dsh-lawcorpus"，然后重启 DeepSeek Harness。
+# 本文件是 DSH bundle 补丁（package.json 的 dsh.bundle.patch 指向这里）。
+# 安装/更新请用 DeepSeek Harness 的 plugin_manager：install_bundle 传本目录
+# 绝对路径；改完文件后用 set_bundle target=dsh-lawcorpus enabled=true 重新组合。
+# profile 的 package.json / cordis.patch.yml 由 Harness 维护，不要手工复制本文件。
 #
 # dataDir 留空时直接读插件自带的 data/*.jsonl（近三年真实题录，只读）。
 # 语料只存题录 + 摘要 + 关键词 + 目录，不存全文，不回传任何服务器。
