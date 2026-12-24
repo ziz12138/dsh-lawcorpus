@@ -54,21 +54,22 @@ lawcorpus_status verbose=true
 
 ---
 
-## 安装与更新（DeepSeek Harness 0.3.x / 0.4.x）
+## 安装与更新（DeepSeek Harness ≥ 0.3.0-rc.3）
 
-本包是一个 DSH 本地 bundle，`package.json` 的 `engines.dsh` 要求 `^0.3.0-rc.3 || ^0.4.0-alpha.1`。运行时由 DSH 自带，不需要在插件目录里 `npm install`。
+本包是一个 DSH 本地 bundle，`package.json` 的 `engines.dsh` 要求 `>=0.3.0-rc.3`（只设最低门槛，不设版本上限）。运行时由 DSH 自带，不需要在插件目录里 `npm install`。
 
 - **安装**：在 DeepSeek Harness 里让代理调用 `plugin_manager` 工具，`action: "install_bundle"`，`target` 填本目录的绝对路径（目录本身就是包入口，`package.json` 已声明 `dsh.bundle.patch`）。也可以继续用现有的 `link:` 方式装进 profile；不要手工改 profile 的 `package.json` 或 `cordis.patch.yml`，这些由 Harness 写入。
 - **更新**：替换/修改本目录文件后，调用 `plugin_manager`，`action: "set_bundle"`、`target: "dsh-lawcorpus"`、`enabled: true`，让 Harness 重新组合该 bundle（即使当前已是启用状态也会重载；`application: "applied"` 即已生效，无需重启）。`set_plugin` 只能寻址带独立 patchId 的插件行，对 bundle 内部的 `include:lawcorpus` 会返回 `unaddressable`，不适用于本包。
-- **排查**：`plugin_manager` 的 `list_plugins` 里看 `dsh-lawcorpus` 一行的 `installed` / `enabled` / `error`。如果 `error.code` 是 `incompatible-version`，说明当前运行的 DSH 版本不满足 `engines.dsh`。
+- **排查**：`plugin_manager` 的 `list_plugins` 里看 `dsh-lawcorpus` 一行的 `installed` / `enabled` / `error`。如果 `error.code` 是 `incompatible-version`，说明当前运行的 DSH 低于最低支持版本 `0.3.0-rc.3`（声明本身被改坏也会如此）；≥ 0.3.0-rc.3 的版本不会再因为版本声明被拦截。
 
 插件配置由本包的 `cordis.patch.yml` 提供（`dataDir`、`topK`、`maxCards`、`journals` 与五个 `enable*` 开关）。`dataDir` 留空即直接读插件自带的 `data/*.jsonl`（只读）。也可以改成自定义目录，放入同格式 JSONL 后本插件照常检索。
 
-### 与 DSH 0.4.0-alpha.1 的兼容点
+### 兼容性策略（v0.4.1 起）
 
-- `engines.dsh: "^0.3.0-rc.3 || ^0.4.0-alpha.1"`：manifest 带 `engines.dsh` 时宿主只看这一项；范围已包含 2026-12 的 DSH 0.4.0-alpha.1，不会再因旧范围被标记 `incompatible-version` 而无法加载（仍保留对 0.3.0-rc.3 的兼容）。
-- `peerDependencies` 仍保留 `@deepseek-ai/dsh-tools: "^0.3.0-rc.3 || ^0.4.0-alpha.1"`：目录是 profile 外的 `link:` 时，宿主靠这条声明把 `@deepseek-ai/dsh-tools` 解析到运行时自带的包，不能删。
-- 对照 DSH 从 0.3.0-rc.3 到 0.4.0-alpha.1 的升级说明（v0.3.0-rc.4、v0.4.0-alpha.1），本插件用到的 `defineTool`、输出 schema 的 `additionalProperties`、`ctx.tools.register`、`ctx.inject(["tools", "workingDirectory"])`、`exec.agent` / `exec.signal`、`ctx.workingDirectory.ensure(agent, signal)` 都没有被改名或移除；v0.3.0-rc.4 的 tool-registry-selector（移除 `@deepseek-ai/dsh-agent-tool-presentation`）与 v0.4.0-alpha.1 的 cordis-event-options（`ctx.on/once` 的 prepend 选项）均不涉及本插件。已用 0.4.0-alpha.1 的真实 `dsh-tools` 跑通 `test/real-host.mjs`，`lib/` 逻辑无需改动。
+- `engines.dsh: ">=0.3.0-rc.3"`：只保留最低版本门槛，**不再设上限**。DSH 以后的版本不会仅因声明写的是旧版本号而被宿主或 dsh-market 判成 `incompatible-version`；低版本里 0.3.0-rc.3 及以上的仍然适配，0.2.x 等原本就不支持的版本继续被拦住。
+- `peerDependencies` 保留 `@deepseek-ai/dsh-tools: ">=0.3.0-rc.3"`：目录是 profile 外的 `link:` 时，宿主靠这条声明把 `@deepseek-ai/dsh-tools` 解析到运行时自带的包，不能删。manifest 带 `engines.dsh` 时，DSH 与 dsh-market 的适配判断只看 `engines.dsh`，peer 不参与版本判定。
+- **真正的适配性由运行时检验**：插件加载时会检查宿主 `defineTool` 是否存在、`ctx.tools.register` 是否可用，并对工具注册做真实校验；任何一项失效（或启用的工具全部注册失败）会直接抛出「与当前 DeepSeek Harness 不兼容」的错误，而不是静默地加载成“0 个工具”。注意 dsh-market 的搜索/发现只读 `package.json`、不执行插件，因此“真正不适配”只能在 DSH 加载或运行插件时暴露，市场卡片无法预先知道。
+- 升级后想复查是否真兼容，运行 `test/real-host.mjs`：它加载当前安装 DSH 自带的真实 `@deepseek-ai/dsh-tools`，编译 5 个工具、校验参数/输出 schema、render 与导出。v0.4.1 在本机 DSH 0.4.0-alpha.1 上测试全部通过。之前已对照 0.3.0-rc.3 → 0.4.0-alpha.1 的升级说明确认所用 API 没有改名或移除。
 
 ## 测试
 
@@ -80,7 +81,7 @@ node test/run.mjs
 node test/auto.mjs
 node test/edge.mjs
 
-# 2) 真实宿主契约测试：加载当前安装 DSH 的 @deepseek-ai/dsh-tools（0.4.0-alpha.1），
+# 2) 真实宿主契约测试：加载当前安装 DSH 的 @deepseek-ai/dsh-tools（本轮在 0.4.0-alpha.1 上验证），
 #    用真实 defineTool 编译五个工具，校验参数/输出 schema、render、真实参数校验与导出落盘
 $env:ELECTRON_RUN_AS_NODE = '1'
 & '<DSH安装目录>\DeepSeek Harness.exe' '<本目录>\test\real-host.mjs'
@@ -100,7 +101,7 @@ $env:ELECTRON_RUN_AS_NODE = '1'
 
 ## 实现说明
 
-- 纯 ESM、**零依赖**（无 sqlite / 原生模块），Node `^24.22.3 || >=26.13.1`（与 DSH 0.4.0-alpha.1 对齐）；宿主工具 API 来自 `@deepseek-ai/dsh-tools ^0.3.0-rc.3 || ^0.4.0-alpha.1`。
+- 纯 ESM、**零依赖**（无 sqlite / 原生模块），Node `^24.22.3 || >=26.13.1`（与 DSH 0.4.0-alpha.1 对齐）；宿主工具 API 来自 `@deepseek-ai/dsh-tools`（peer 声明 `>=0.3.0-rc.3`，不设上限；已在 0.3.0-rc.3 与 0.4.0-alpha.1 验证）。
 - 检索 = 内存 BM25（字段权重：标题 3 / 关键词 4 / 摘要 1，汉字 bigram + 拉丁整词分词）。
 - 语料在启动时载入内存并按文件 `mtime+size` 缓存；千篇以内量级瞬间完成。
 
@@ -123,6 +124,7 @@ $env:ELECTRON_RUN_AS_NODE = '1'
 
 ## 变更记录
 
+- v0.4.1：取消 DSH 版本声明上限——`engines.dsh` 与 `@deepseek-ai/dsh-tools` peer 改为 `>=0.3.0-rc.3`，避免后续 DSH 升级再次因过期声明被市场/宿主误判不适配；`lib/index.js` 增加运行时快速失败检查（`defineTool` 缺失、`ctx.tools.register` 不可用、或启用的工具全部注册失败时抛出明确的不兼容错误，不再静默 0 工具）；工具行为与语料未变，真实宿主测试在 DSH 0.4.0-alpha.1 通过。
 - v0.4.0：适配 DeepSeek Harness 0.4.0-alpha.1——将 `engines.dsh` 从 `^0.3.0-rc.3` 扩为 `^0.3.0-rc.3 || ^0.4.0-alpha.1`（修复新版 DSH 下 `incompatible-version` 导致插件不加载），`@deepseek-ai/dsh-tools` peer 范围与 README 同步；对照 v0.3.0-rc.4 / v0.4.0-alpha.1 升级说明确认所用 API 无破坏性变更，并用新版真实 `dsh-tools` 跑通 `test/real-host.mjs`（真实 `defineTool`、参数/输出 schema、render、真实参数校验与导出落盘）；`lib/` 逻辑与语料数据未变。
 - v0.3.0：适配 DeepSeek Harness 0.3.0-rc.3——`package.json` 新增 `engines.dsh: "^0.3.0-rc.3"`（修复启动时 `incompatible-version` 导致插件不加载），同步 `@deepseek-ai/dsh-tools` 对等依赖到 `^0.3.0-rc.3`、Node 引擎到 `^24.22.3 || >=26.13.1`；新增 `test/real-host.mjs` 真实宿主契约测试（真实 `defineTool` 编译、参数校验、输出 schema 校验、render、导出落盘）；README 安装/更新说明改为 `plugin_manager` 流程。工具逻辑与语料数据未变。
 - v0.2.2：修复 `lawcorpus_status` 按刊过滤时把已覆盖刊误报为「还没覆盖」；单字主题词查询给出明确提示；导出默认文件名改用本地时间（原为 UTC）；相对 `dataDir` 改为以插件目录为基准；`inject` 声明补全 `workingDirectory`；修正打包中 `tools/任务书.md` 文件名乱码。
