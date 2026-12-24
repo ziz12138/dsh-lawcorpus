@@ -52,7 +52,7 @@ function locateRealTools() {
   return undefined;
 }
 
-/** 校验 object 节点都显式声明 additionalProperties（DSH 0.3.0 的 value schema DSL 要求）。 */
+/** 校验 object 节点都显式声明 additionalProperties（DSH 0.3.0+ / 0.4.0-alpha.1 的 value schema DSL 要求）。 */
 function checkOpenness(node, where) {
   if (!node || typeof node !== "object") return;
   if (Array.isArray(node)) {
